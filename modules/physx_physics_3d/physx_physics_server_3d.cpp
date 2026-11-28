@@ -242,7 +242,59 @@ public:
 	virtual void integrate_forces() override {
 		PhysicsDirectBodyState3D::integrate_forces();
 	}
-	virtual int get_contact_count() const override { return 0; }
+	virtual int get_contact_count() const override {
+		return body ? body->contacts.size() : 0;
+	}
+	virtual Vector3 get_contact_local_position(int p_contact_idx) const override {
+		ERR_FAIL_NULL_V(body, Vector3());
+		ERR_FAIL_INDEX_V(p_contact_idx, body->contacts.size(), Vector3());
+		return body->contacts[p_contact_idx].local_position;
+	}
+	virtual Vector3 get_contact_local_normal(int p_contact_idx) const override {
+		ERR_FAIL_NULL_V(body, Vector3());
+		ERR_FAIL_INDEX_V(p_contact_idx, body->contacts.size(), Vector3());
+		return body->contacts[p_contact_idx].local_normal;
+	}
+	virtual Vector3 get_contact_impulse(int p_contact_idx) const override {
+		ERR_FAIL_NULL_V(body, Vector3());
+		ERR_FAIL_INDEX_V(p_contact_idx, body->contacts.size(), Vector3());
+		return body->contacts[p_contact_idx].impulse;
+	}
+	virtual int get_contact_local_shape(int p_contact_idx) const override {
+		ERR_FAIL_NULL_V(body, -1);
+		ERR_FAIL_INDEX_V(p_contact_idx, body->contacts.size(), -1);
+		return body->contacts[p_contact_idx].local_shape;
+	}
+	virtual Vector3 get_contact_local_velocity_at_position(int p_contact_idx) const override {
+		ERR_FAIL_NULL_V(body, Vector3());
+		ERR_FAIL_INDEX_V(p_contact_idx, body->contacts.size(), Vector3());
+		return body->contacts[p_contact_idx].local_velocity_at_position;
+	}
+	virtual RID get_contact_collider(int p_contact_idx) const override {
+		ERR_FAIL_NULL_V(body, RID());
+		ERR_FAIL_INDEX_V(p_contact_idx, body->contacts.size(), RID());
+		return body->contacts[p_contact_idx].collider;
+	}
+	virtual Vector3 get_contact_collider_position(int p_contact_idx) const override {
+		ERR_FAIL_NULL_V(body, Vector3());
+		ERR_FAIL_INDEX_V(p_contact_idx, body->contacts.size(), Vector3());
+		return body->contacts[p_contact_idx].collider_position;
+	}
+	virtual ObjectID get_contact_collider_id(int p_contact_idx) const override {
+		ERR_FAIL_NULL_V(body, ObjectID());
+		ERR_FAIL_INDEX_V(p_contact_idx, body->contacts.size(), ObjectID());
+		return body->contacts[p_contact_idx].collider_id;
+	}
+	virtual int get_contact_collider_shape(int p_contact_idx) const override {
+		ERR_FAIL_NULL_V(body, -1);
+		ERR_FAIL_INDEX_V(p_contact_idx, body->contacts.size(), -1);
+		return body->contacts[p_contact_idx].collider_shape;
+	}
+	virtual Vector3 get_contact_collider_velocity_at_position(int p_contact_idx) const override {
+		ERR_FAIL_NULL_V(body, Vector3());
+		ERR_FAIL_INDEX_V(p_contact_idx, body->contacts.size(), Vector3());
+		return body->contacts[p_contact_idx].collider_velocity_at_position;
+	}
 };
 
 class PhysXPhysicsServer3D::PhysXDirectSpaceState : public PhysicsDirectSpaceState3DDummy {
@@ -1273,12 +1325,14 @@ void PhysXPhysicsServer3D::space_set_debug_contacts(RID p_space, int p_max_conta
 Vector<Vector3> PhysXPhysicsServer3D::space_get_contacts(RID p_space) const {
 	const PhysXSpace *sp = space_owner.get_or_null(p_space);
 	ERR_FAIL_NULL_V(sp, Vector<Vector3>());
+	MutexLock lock(contact_mutex);
 	return sp->debug_contacts;
 }
 
 int PhysXPhysicsServer3D::space_get_contact_count(RID p_space) const {
 	const PhysXSpace *sp = space_owner.get_or_null(p_space);
 	ERR_FAIL_NULL_V(sp, 0);
+	MutexLock lock(contact_mutex);
 	return sp->debug_contacts.size();
 }
 
@@ -2891,6 +2945,103 @@ void PhysXPhysicsServer3D::free_rid(RID p_rid) {
 	}
 }
 
+void PhysXPhysicsServer3D::_clear_contact_reports() {
+	MutexLock lock(contact_mutex);
+	for (const KeyValue<RID, PhysXBody *> &E : body_map) {
+		E.value->contacts.clear();
+	}
+	for (const KeyValue<RID, PhysXSpace *> &E : space_map) {
+		E.value->debug_contacts.clear();
+	}
+}
+
+void PhysXPhysicsServer3D::_on_contact_event(const PxContactPairHeader &p_header, const PxContactPair *p_pairs, PxU32 p_count) {
+	if (!p_header.actors[0] || !p_header.actors[1] || (p_header.flags & (PxContactPairHeaderFlag::eREMOVED_ACTOR_0 | PxContactPairHeaderFlag::eREMOVED_ACTOR_1))) {
+		return;
+	}
+	PxRigidActor *actor_a = p_header.actors[0]->is<PxRigidActor>();
+	PxRigidActor *actor_b = p_header.actors[1]->is<PxRigidActor>();
+	if (!actor_a || !actor_b) {
+		return;
+	}
+	PhysXObject *object_a = static_cast<PhysXObject *>(actor_a->userData);
+	PhysXObject *object_b = static_cast<PhysXObject *>(actor_b->userData);
+	if (!object_a || !object_b || object_a->kind != PhysXObject::BODY || object_b->kind != PhysXObject::BODY) {
+		return;
+	}
+	PhysXBody *body_a = body_owner.get_or_null(object_a->rid);
+	PhysXBody *body_b = body_owner.get_or_null(object_b->rid);
+	if (!body_a || !body_b) {
+		return;
+	}
+
+	MutexLock lock(contact_mutex);
+	collision_pairs++;
+	const PxTransform pose_a = actor_a->getGlobalPose();
+	const PxTransform pose_b = actor_b->getGlobalPose();
+	auto point_velocity = [](PxRigidActor *p_actor, const PxVec3 &p_point) -> Vector3 {
+		PxRigidDynamic *dynamic = p_actor->is<PxRigidDynamic>();
+		if (!dynamic) {
+			return Vector3();
+		}
+		const PxVec3 center = dynamic->getGlobalPose().transform(dynamic->getCMassLocalPose().p);
+		const PxVec3 velocity = dynamic->getLinearVelocity() + dynamic->getAngularVelocity().cross(p_point - center);
+		return PhysXBackend::from_px(velocity);
+	};
+
+	for (PxU32 pair_index = 0; pair_index < p_count; pair_index++) {
+		const PxContactPair &pair = p_pairs[pair_index];
+		if (!pair.shapes[0] || !pair.shapes[1] || (pair.flags & (PxContactPairFlag::eREMOVED_SHAPE_0 | PxContactPairFlag::eREMOVED_SHAPE_1))) {
+			continue;
+		}
+		if (pair.contactCount == 0) {
+			continue;
+		}
+		Vector<PxContactPairPoint> points;
+		points.resize(pair.contactCount);
+		const PxU32 point_count = pair.extractContacts(points.ptrw(), points.size());
+		const int shape_a = int((uintptr_t)pair.shapes[0]->userData);
+		const int shape_b = int((uintptr_t)pair.shapes[1]->userData);
+		for (PxU32 point_index = 0; point_index < point_count; point_index++) {
+			const PxContactPairPoint &point = points[point_index];
+			const Vector3 world_position = PhysXBackend::from_px(point.position);
+			const Vector3 normal_a = PhysXBackend::from_px(point.normal);
+			const Vector3 velocity_a = point_velocity(actor_a, point.position);
+			const Vector3 velocity_b = point_velocity(actor_b, point.position);
+
+			auto append_contact = [&](PhysXBody *p_body, PhysXObject *p_collider, PxRigidActor *p_actor, const PxTransform &p_pose, int p_local_shape, int p_collider_shape, const Vector3 &p_normal, const Vector3 &p_impulse, const Vector3 &p_local_velocity, const Vector3 &p_collider_velocity) {
+				if (p_body->max_contacts_reported <= 0 || p_body->contacts.size() >= p_body->max_contacts_reported) {
+					return;
+				}
+				const real_t penetration = MAX((real_t)0.0, (real_t)-point.separation);
+				if (p_body->contacts_depth_threshold > 0 && penetration < p_body->contacts_depth_threshold) {
+					return;
+				}
+				PhysXBody::Contact contact;
+				contact.local_position = PhysXBackend::from_px(p_pose.transformInv(point.position));
+				contact.local_normal = PhysXBackend::from_px(p_pose.q.rotateInv(PhysXBackend::to_px(p_normal)));
+				contact.impulse = p_impulse;
+				contact.local_velocity_at_position = p_local_velocity;
+				contact.collider = p_collider->rid;
+				contact.collider_position = PhysXBackend::from_px(p_actor->getGlobalPose().p);
+				contact.collider_id = p_collider->instance_id;
+				contact.local_shape = p_local_shape;
+				contact.collider_shape = p_collider_shape;
+				contact.collider_velocity_at_position = p_collider_velocity;
+				p_body->contacts.push_back(contact);
+			};
+
+			append_contact(body_a, object_b, actor_b, pose_a, shape_a, shape_b, normal_a, PhysXBackend::from_px(point.impulse), velocity_a, velocity_b);
+			append_contact(body_b, object_a, actor_a, pose_b, shape_b, shape_a, -normal_a, -PhysXBackend::from_px(point.impulse), velocity_b, velocity_a);
+
+			PhysXSpace *space = space_owner.get_or_null(body_a->space);
+			if (space && space->max_debug_contacts > 0 && space->debug_contacts.size() < space->max_debug_contacts) {
+				space->debug_contacts.push_back(world_position);
+			}
+		}
+	}
+}
+
 void PhysXPhysicsServer3D::_apply_simulation_step_forces() {
 	for (const KeyValue<RID, PhysXBody *> &E : body_map) {
 		PhysXBody *body = E.value;
@@ -2929,8 +3080,10 @@ int PhysXPhysicsServer3D::get_process_info(PS3DE::ProcessInfo p_info) {
 	switch (p_info) {
 		case PS3DE::INFO_ACTIVE_OBJECTS:
 			return active_objects;
-		case PS3DE::INFO_COLLISION_PAIRS:
+		case PS3DE::INFO_COLLISION_PAIRS: {
+			MutexLock lock(contact_mutex);
 			return collision_pairs;
+		}
 		case PS3DE::INFO_ISLAND_COUNT:
 			// PhysX does not expose a stable cross-version island counter here.
 			return 0;
@@ -2957,7 +3110,13 @@ void PhysXPhysicsServer3D::init() {
 			cfg.max_sub_steps = (int)ps->get_setting("physics/physx_physics_3d/max_sub_steps");
 		}
 	}
-	backend->set_before_simulation_step([this]() { _apply_simulation_step_forces(); });
+	backend->set_before_simulation_step([this]() {
+		_clear_contact_reports();
+		_apply_simulation_step_forces();
+	});
+	backend->set_contact_callback([this](const PxContactPairHeader &p_header, const PxContactPair *p_pairs, PxU32 p_count) {
+		_on_contact_event(p_header, p_pairs, p_count);
+	});
 	backend->init();
 }
 
@@ -2966,7 +3125,10 @@ void PhysXPhysicsServer3D::step(real_t p_step) {
 		return;
 	}
 	active_objects = 0;
-	collision_pairs = 0;
+	{
+		MutexLock lock(contact_mutex);
+		collision_pairs = 0;
+	}
 
 	// Gravity and persistent forces are applied inside PhysXBackend once per
 	// actual fixed substep, not once per rendered frame.

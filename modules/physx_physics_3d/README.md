@@ -34,7 +34,8 @@ shader, collision exceptions) lives in `kaizen/physics/physx/physx_backend.{h,cp
 | Areas (triggers + monitor callbacks) | Real (per-step overlap diffing) |
 | Queries: ray / point / shape / collide / rest / motion | Real (`PxScene` queries) |
 | Joints: pin / hinge / slider | Real (spherical / revolute / prismatic) |
-| Direct-state contact manifolds, space debug contacts, island/contact-pair metrics | Not exposed yet (returns zero/empty) |
+| Direct-state contacts, space debug contacts, collision-pair count | Real (PhysX contact notifications; contact arrays obey per-body/space limits) |
+| Island count | Not exposed (returns zero; PhysX does not provide a stable cross-version island counter) |
 | Joints: cone-twist / generic 6DOF | Real (D6 with limits, motors, drives) |
 | Soft bodies | **Not supported** (warns once; RID invalid) |
 | Custom shapes, heightmap sample editing | Not supported (inherits dummy no-op) |
@@ -45,7 +46,9 @@ shader, collision exceptions) lives in `kaizen/physics/physx/physx_backend.{h,cp
 ## Notes
 
 - Simulation uses a fixed step (`PhysXBackend::Config::simulation_step`, default
-  1/60 s) with a sub-step cap (`max_sub_steps`, default 4).
+  1/60 s) with a sub-step cap (`max_sub_steps`, default 4). If an engine tick
+  needs multiple PhysX steps, intermediate results are fetched before the next
+  `PxScene::simulate()` because PhysX allows only one in-flight simulation per scene.
 - Collision filtering mirrors Godot semantics: two-way layer/mask check plus
   per-pair exceptions, implemented as a custom `PxSimulationFilterShader`.
 - Simulation is CPU-only in this build. GPU acceleration is not compiled in;

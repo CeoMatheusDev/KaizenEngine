@@ -21,6 +21,7 @@
 
 #pragma once
 
+#include "core/os/mutex.h"
 #include "core/templates/rid_owner.h"
 #include "kaizen/physics/physx/physx_backend.h"
 #include "servers/physics_3d/physics_server_3d_dummy.h"
@@ -91,7 +92,20 @@ class PhysXPhysicsServer3D : public PhysicsServer3DDummy {
 	};
 
 	struct PhysXBody : PhysXObject {
+		struct Contact {
+			Vector3 local_position;
+			Vector3 local_normal;
+			Vector3 impulse;
+			Vector3 local_velocity_at_position;
+			RID collider;
+			Vector3 collider_position;
+			ObjectID collider_id;
+			int local_shape = -1;
+			int collider_shape = -1;
+			Vector3 collider_velocity_at_position;
+		};
 		physx::PxRigidActor *actor = nullptr;
+		Vector<Contact> contacts;
 		PS3DE::BodyMode mode = PS3DE::BODY_MODE_STATIC;
 		RID space;
 		Vector<ShapeInstance> shapes;
@@ -193,6 +207,7 @@ class PhysXPhysicsServer3D : public PhysicsServer3DDummy {
 	bool flushing_queries = false;
 	int active_objects = 0;
 	int collision_pairs = 0;
+	mutable Mutex contact_mutex; // PhysX contact callbacks may run on simulation worker threads.
 	bool in_step = false;
 	Vector<RID> pending_frees;
 
@@ -217,6 +232,8 @@ class PhysXPhysicsServer3D : public PhysicsServer3DDummy {
 	void _apply_filter_data(PhysXBody *p_body);
 	void _destroy_joint(PhysXJoint *p_joint);
 	void _check_area_overlaps();
+	void _on_contact_event(const physx::PxContactPairHeader &p_header, const physx::PxContactPair *p_pairs, physx::PxU32 p_count);
+	void _clear_contact_reports();
 
 	physx::PxFilterData _make_filter_data(uint32_t p_layer, uint32_t p_mask, const PhysXObject *p_object) const;
 

@@ -2,9 +2,10 @@
 # Engine-level regression test for the PhysX 3D backend.
 #
 # Runs tests/kaizen/physx_engine_probe.lua headless in a temporary project whose
-# physics/3d/physics_engine is "PhysX Physics". Requires the editor binary built
-# with the physx_physics_3d module (./build.sh physx). Fails when the probe fails
-# or when the engine logs an area/space error (the regression signature).
+# physics/3d/physics_engine is "PhysX Physics". The project deliberately runs at
+# 30 Hz against PhysX's 60 Hz fixed step, exercising multiple simulate/fetch
+# substeps in one engine tick. Requires the editor binary built with the module
+# (./build.sh physx). Fails when the probe or area/space regression checks fail.
 #
 # Usage: bash tests/kaizen/run_physx_engine_test.sh [path/to/editor-binary]
 set -o pipefail
@@ -30,6 +31,7 @@ config/name="physx_engine_probe"
 
 [physics]
 3d/physics_engine="PhysX Physics"
+common/physics_ticks_per_second=30
 EOF
 cp "$ROOT/tests/kaizen/physx_engine_probe.lua" "$WORK/"
 
