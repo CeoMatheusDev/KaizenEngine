@@ -613,6 +613,29 @@ static void test_sort_rays() {
 	}
 }
 
+static const char *first_different_ray_field(const CameraRayTile &p_actual, const CameraRayTile &p_expected) {
+#define CHECK_RAY_FIELD(field) \
+	if (memcmp(p_actual.ray.field, p_expected.ray.field, sizeof(p_actual.ray.field)) != 0) { \
+		return #field; \
+	}
+	CHECK_RAY_FIELD(tnear);
+	CHECK_RAY_FIELD(tfar);
+	CHECK_RAY_FIELD(time);
+	CHECK_RAY_FIELD(org_x);
+	CHECK_RAY_FIELD(org_y);
+	CHECK_RAY_FIELD(org_z);
+	CHECK_RAY_FIELD(dir_x);
+	CHECK_RAY_FIELD(dir_y);
+	CHECK_RAY_FIELD(dir_z);
+	CHECK_RAY_FIELD(mask);
+	CHECK_RAY_FIELD(flags);
+#undef CHECK_RAY_FIELD
+	if (memcmp(p_actual.hit.geomID, p_expected.hit.geomID, sizeof(p_actual.hit.geomID)) != 0) {
+		return "geomID";
+	}
+	return nullptr;
+}
+
 static void test_generate_camera_rays() {
 	const int cases[] = { 0, 1, 2, 3, 4, 6, 8, 11, 12 };
 	for (int index = 0; index < (int)(sizeof(cases) / sizeof(cases[0])); index++) {
@@ -669,8 +692,14 @@ static void test_generate_camera_rays() {
 			raycast_generate_camera_rays(&d, 0, (int)tiles);
 			ref_generate_camera_rays(d, reference, size);
 
-			if (memcmp(mine.data(), reference.data(), sizeof(CameraRayTile) * tiles) != 0) {
-				fail("_generate_camera_rays() differs from per-ray reload and division", w, h);
+			for (size_t tile = 0; tile < tiles; tile++) {
+				const char *different_field = first_different_ray_field(mine[tile], reference[tile]);
+				if (different_field) {
+					char message[128];
+					snprintf(message, sizeof(message), "_generate_camera_rays() differs in %s", different_field);
+					fail(message, w, h);
+					break;
+				}
 			}
 			checks++;
 		}
