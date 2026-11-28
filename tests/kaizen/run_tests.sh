@@ -16,7 +16,10 @@ OUT_DIR="${TMPDIR:-/tmp}/kaizen-tests"
 mkdir -p "${OUT_DIR}"
 
 CXX="${CXX:-g++}"
-CXXFLAGS=(-std=c++17 -O2 -Wall -Wextra -pthread -I"${REPO_ROOT}")
+# These tests compare optimized expressions bit-for-bit with reference code. Disable
+# contraction so CPU-specific FMA availability cannot make two equivalent source
+# expressions round differently only on some CI runners.
+CXXFLAGS=(-std=c++17 -O2 -ffp-contract=off -Wall -Wextra -pthread -I"${REPO_ROOT}")
 
 RESOURCE_BIN="${OUT_DIR}/test_resource_registry"
 PIPELINE_BIN="${OUT_DIR}/test_pipeline_registry"
