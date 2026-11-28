@@ -186,7 +186,7 @@ def git_visible_files(root):
     """
     try:
         out = subprocess.run(
-            ["git", "-C", root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+            ["git", "-c", f"safe.directory={root}", "-C", root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
             capture_output=True,
             check=True,
         )
