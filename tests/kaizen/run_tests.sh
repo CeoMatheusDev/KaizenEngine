@@ -4,6 +4,12 @@
 # helpers and the Lua metadata parser are compiled as standalone C++ tests.
 set -euo pipefail
 
+# Make CI failures diagnosable from the check annotations even when the raw
+# Actions log archive is temporarily unavailable.
+if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+	trap 'status=$?; echo "::error title=Test suite failed::run_tests.sh line ${LINENO}: ${BASH_COMMAND} (exit ${status})"' ERR
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 OUT_DIR="${TMPDIR:-/tmp}/kaizen-tests"
