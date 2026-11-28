@@ -246,6 +246,9 @@ static void fail(const char *p_what, int p_w, int p_h) {
 	failures++;
 	if (failures <= 12) {
 		printf("FAIL: %s at %dx%d\n", p_what, p_w, p_h);
+		if (std::getenv("GITHUB_ACTIONS")) {
+			fprintf(stderr, "::error title=HZB test mismatch::%s at %dx%d\n", p_what, p_w, p_h);
+		}
 	}
 }
 
