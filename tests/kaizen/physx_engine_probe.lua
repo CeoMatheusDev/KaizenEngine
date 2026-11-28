@@ -44,6 +44,8 @@ function _initialize()
 	root:add_child(floor_body)
 
 	box = new("RigidBody3D")
+	box.contact_monitor = true
+	box.max_contacts_reported = 8
 	local box_shape = new("CollisionShape3D")
 	box_shape.shape = new("BoxShape3D")
 	box:add_child(box_shape)
@@ -98,6 +100,9 @@ function _physics_process(delta)
 	local server_y = physics:body_get_state(box:get_rid(), physics.BODY_STATE_TRANSFORM).origin.y
 	check(math.abs(node_y - EXPECTED_REST_Y) <= TOLERANCE, string.format("box rests on floor (node y=%.3f, expected %.3f)", node_y, EXPECTED_REST_Y))
 	check(math.abs(node_y - server_y) <= TOLERANCE, string.format("node follows server state (node y=%.3f, server y=%.3f)", node_y, server_y))
+	check(box:get_contact_count() > 0, string.format("RigidBody3D contact monitor receives PhysX manifold contacts (count=%d)", box:get_contact_count()))
+	local colliders = box:get_colliding_bodies()
+	check(#colliders > 0 and colliders[1] == floor_body, "contact manifold resolves collider RID and instance ID")
 	local direct_space = self.root:get_world_3d().direct_space_state
 	local ray_params = PhysicsRayQueryParameters3D.create(Vector3(0, 4, 0), Vector3(0, -1, 0))
 	local ray_hit = direct_space:intersect_ray(ray_params)
