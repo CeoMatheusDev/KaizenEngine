@@ -4,13 +4,22 @@
 # helpers and the Lua metadata parser are compiled as standalone C++ tests.
 set -euo pipefail
 
+# Make CI failures diagnosable from the check annotations even when the raw
+# Actions log archive is temporarily unavailable.
+if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+	trap 'status=$?; echo "::error title=Test suite failed::run_tests.sh line ${LINENO}: ${BASH_COMMAND} (exit ${status})"' ERR
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 OUT_DIR="${TMPDIR:-/tmp}/kaizen-tests"
 mkdir -p "${OUT_DIR}"
 
 CXX="${CXX:-g++}"
-CXXFLAGS=(-std=c++17 -O2 -Wall -Wextra -pthread -I"${REPO_ROOT}")
+# These tests compare optimized expressions bit-for-bit with reference code. Disable
+# contraction so CPU-specific FMA availability cannot make two equivalent source
+# expressions round differently only on some CI runners.
+CXXFLAGS=(-std=c++17 -O2 -ffp-contract=off -Wall -Wextra -pthread -I"${REPO_ROOT}")
 
 RESOURCE_BIN="${OUT_DIR}/test_resource_registry"
 PIPELINE_BIN="${OUT_DIR}/test_pipeline_registry"
