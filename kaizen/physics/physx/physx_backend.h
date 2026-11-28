@@ -59,6 +59,8 @@ private:
 	Vector<uint8_t> scene_active; // Whether each scene should participate in simulation.
 	Vector<uint8_t> scene_pending_results; // True after simulate() until fetchResults().
 	std::function<void()> before_simulation_step; // Applies engine-side forces once per fixed substep.
+	std::function<void(const physx::PxContactPairHeader &, const physx::PxContactPair *, physx::PxU32)> contact_callback;
+	void *simulation_event_callback = nullptr; // PhysXBackendSimulationCallback.
 	real_t step_accumulator = 0; // Fixed-step accumulator.
 
 public:
@@ -88,6 +90,7 @@ public:
 	Config &get_config() { return config; }
 	const Config &get_config() const { return config; }
 	void set_before_simulation_step(const std::function<void()> &p_callback) { before_simulation_step = p_callback; }
+	void set_contact_callback(const std::function<void(const physx::PxContactPairHeader &, const physx::PxContactPair *, physx::PxU32)> &p_callback) { contact_callback = p_callback; }
 
 	// ---- Conversion helpers ----
 

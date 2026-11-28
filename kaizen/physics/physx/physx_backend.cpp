@@ -47,6 +47,25 @@ _FORCE_INLINE_ uint64_t _owner_key_from_filter(const PxFilterData &d) {
 	return ((uint64_t)d.word3 << 32) | (uint64_t)d.word2;
 }
 
+class PhysXBackendSimulationCallback : public PxSimulationEventCallback {
+	std::function<void(const PxContactPairHeader &, const PxContactPair *, PxU32)> *contact_callback = nullptr;
+
+public:
+	explicit PhysXBackendSimulationCallback(std::function<void(const PxContactPairHeader &, const PxContactPair *, PxU32)> *p_contact_callback) :
+			contact_callback(p_contact_callback) {}
+
+	void onConstraintBreak(PxConstraintInfo *, PxU32) override {}
+	void onWake(PxActor **, PxU32) override {}
+	void onSleep(PxActor **, PxU32) override {}
+	void onContact(const PxContactPairHeader &p_header, const PxContactPair *p_pairs, PxU32 p_count) override {
+		if (contact_callback && *contact_callback) {
+			(*contact_callback)(p_header, p_pairs, p_count);
+		}
+	}
+	void onTrigger(PxTriggerPair *, PxU32) override {}
+	void onAdvance(const PxRigidBody *const *, const PxTransform *, const PxU32) override {}
+};
+
 } // namespace
 
 PxFilterFlags PhysXBackend::filter_shader(PxFilterObjectAttributes p_attr_0, PxFilterData p_data_0, PxFilterObjectAttributes p_attr_1, PxFilterData p_data_1, PxPairFlags &r_pair_flags, const void *, PxU32) {
@@ -69,7 +88,7 @@ PxFilterFlags PhysXBackend::filter_shader(PxFilterObjectAttributes p_attr_0, PxF
 		r_pair_flags = PxPairFlag::eTRIGGER_DEFAULT;
 		return PxFilterFlags();
 	}
-	r_pair_flags = PxPairFlag::eSOLVE_CONTACT | PxPairFlag::eDETECT_DISCRETE_CONTACT | PxPairFlag::eNOTIFY_TOUCH_FOUND;
+	r_pair_flags = PxPairFlag::eSOLVE_CONTACT | PxPairFlag::eDETECT_DISCRETE_CONTACT | PxPairFlag::eNOTIFY_TOUCH_FOUND | PxPairFlag::eNOTIFY_TOUCH_PERSISTS | PxPairFlag::eNOTIFY_CONTACT_POINTS;
 	return PxFilterFlags();
 }
 
@@ -194,6 +213,7 @@ bool PhysXBackend::init() {
 	const uint32_t worker_count = (uint32_t)MAX(1, processor_count - 1);
 	dispatcher = PxDefaultCpuDispatcherCreate(worker_count);
 	ERR_FAIL_NULL_V_MSG(dispatcher, false, "PhysX: PxDefaultCpuDispatcherCreate failed.");
+	simulation_event_callback = memnew(PhysXBackendSimulationCallback(&contact_callback));
 
 	if (config.gpu_acceleration) {
 		// PhysX GPU simulation needs the CUDA runtime (physxgpu), which is not
@@ -207,6 +227,12 @@ bool PhysXBackend::init() {
 
 void PhysXBackend::shutdown() {
 	cleanup();
+
+	if (simulation_event_callback) {
+		memdelete(static_cast<PhysXBackendSimulationCallback *>(simulation_event_callback));
+		simulation_event_callback = nullptr;
+	}
+	contact_callback = {};
 
 	if (physics) {
 		PxCloseExtensions();
@@ -262,6 +288,7 @@ void *PhysXBackend::create_scene(const Vector3 &p_gravity) {
 	scene_desc.gravity = to_px(p_gravity);
 	scene_desc.cpuDispatcher = static_cast<PxDefaultCpuDispatcher *>(dispatcher);
 	scene_desc.filterShader = PhysXBackend::filter_shader;
+	scene_desc.simulationEventCallback = static_cast<PhysXBackendSimulationCallback *>(simulation_event_callback);
 	scene_desc.broadPhaseType = config.broadphase_mbp ? PxBroadPhaseType::eMBP : PxBroadPhaseType::eSAP;
 	if (!scene_desc.isValid()) {
 		ERR_PRINT("PhysX: invalid scene description.");
@@ -384,7 +411,15 @@ bool PhysXBackend::simulate(float p_step) {
 			}
 		}
 		step_accumulator -= fixed_step;
-		sub_steps++;
+		++sub_steps;
+
+		// PhysX permits only one in-flight simulation per PxScene. When a
+		// render/physics tick contains multiple fixed substeps, complete this
+		// substep before issuing the next simulate() call; leave the last one
+		// pending so the caller's normal fetch_results() can finish it.
+		if (step_accumulator >= fixed_step && sub_steps < config.max_sub_steps && !fetch_results(true)) {
+			return false;
+		}
 	}
 	if (sub_steps == config.max_sub_steps) {
 		// Drop excess accumulated time to stay real-time.
